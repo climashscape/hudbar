@@ -1,10 +1,13 @@
 # hudbar configuration
 #
-# The bar is a single row. Each [[slots]] entry becomes one labelled value,
-# separated by a thin vertical line. Reorder or remove entries freely.
+# The bar is a single row. Each [[slots]] entry becomes one labelled value.
+# Slots in the same `group` share one background panel and are separated by a
+# thin vertical line; different groups get separate panels.
 #
 # Metrics:
-#   gpu_util, cpu_util, ram_util, vram_util
+#   gpu_util, cpu_util
+#   ram_util              (used/available GiB, not a percentage)
+#   vram_util             (used/free GiB, not a percentage)
 #   gpu_temp, cpu_temp
 #   gpu_power, cpu_power
 #   gpu_clock, cpu_clock
@@ -12,6 +15,10 @@
 #   net_rx, net_tx        (throughput on network_interface)
 #   disk_temp             (set disk = "nvme0n1" in the slot for a specific disk)
 #   fps, latency          (desktop placeholders; shown as N/A)
+#
+# Slots that share the same `group` form one background panel; parameters
+# inside a panel are separated by a thin vertical line. `section_gap` controls
+# the blank space between panels. Slots without a group form a default panel.
 #
 # interval_ms, gpu_index, cpu_iowait_as_busy, network_interface and hotkey are
 # read at startup. Everything else can be changed with `hudbar reload`.
@@ -36,6 +43,7 @@ bar_height = 28
 padding_x = 8
 padding_y = 6
 slot_padding = 6
+section_gap = 12             # blank space between sections
 label_value_gap = 4
 font_family = "Sans"
 font_size_pt = 9.0

@@ -14,8 +14,14 @@ pub struct SlotLayout {
     pub width: i32,
 }
 
+pub struct SectionLayout {
+    pub x: i32,
+    pub width: i32,
+}
+
 pub struct BarLayout {
     pub slots: Vec<SlotLayout>,
+    pub sections: Vec<SectionLayout>,
     pub width: i32,
     pub height: i32,
 }
@@ -45,9 +51,19 @@ pub fn measure(
     let label_font = font_desc(config, pango::Weight::Normal);
     let value_font = font_desc(config, pango::Weight::Semibold);
     let mut slots = Vec::new();
+    let mut sections = Vec::new();
     let mut x = config.general.padding_x;
+    let mut section_start_x = x;
 
     for (index, slot) in config.slots.iter().enumerate() {
+        if index > 0 && !config.slots[index - 1].same_section(slot) {
+            sections.push(SectionLayout {
+                x: section_start_x,
+                width: x - section_start_x,
+            });
+            x += config.general.section_gap;
+            section_start_x = x;
+        }
         let label_layout = area.create_pango_layout(Some(slot.label.as_str()));
         label_layout.set_font_description(Some(&label_font));
         let (label_px, _) = label_layout.pixel_size();
@@ -71,9 +87,14 @@ pub fn measure(
         });
         x += width;
     }
+    sections.push(SectionLayout {
+        x: section_start_x,
+        width: x - section_start_x,
+    });
 
     BarLayout {
         slots,
+        sections,
         width: x + config.general.padding_x,
         height: config.general.bar_height,
     }
@@ -107,16 +128,6 @@ pub fn paint(
         1.0
     };
     let background = background.with_alpha(alpha);
-    rounded_rect(
-        ctx,
-        0.5,
-        0.5,
-        (width - 1.0).max(0.0),
-        (height - 1.0).max(0.0),
-        config.general.corner_radius,
-    );
-    ctx.set_source_rgba(background.r, background.g, background.b, background.a);
-    let _ = ctx.fill_preserve();
     let border = util::parse_color(&config.general.border_color)
         .unwrap_or(util::Color {
             r: 1.0,
@@ -125,9 +136,28 @@ pub fn paint(
             a: 1.0,
         })
         .with_alpha(config.general.border_opacity);
-    ctx.set_source_rgba(border.r, border.g, border.b, border.a);
-    ctx.set_line_width(1.0);
-    let _ = ctx.stroke();
+    for (index, section) in layout.sections.iter().enumerate() {
+        let left = if index == 0 { 0.0 } else { section.x as f64 };
+        let right = if index + 1 == layout.sections.len() {
+            width
+        } else {
+            (section.x + section.width) as f64
+        };
+        let panel_width = (right - left).max(0.0);
+        rounded_rect(
+            ctx,
+            left + 0.5,
+            0.5,
+            (panel_width - 1.0).max(0.0),
+            (height - 1.0).max(0.0),
+            config.general.corner_radius,
+        );
+        ctx.set_source_rgba(background.r, background.g, background.b, background.a);
+        let _ = ctx.fill_preserve();
+        ctx.set_source_rgba(border.r, border.g, border.b, border.a);
+        ctx.set_line_width(1.0);
+        let _ = ctx.stroke();
+    }
 
     let label_font = font_desc(config, pango::Weight::Normal);
     let value_font = font_desc(config, pango::Weight::Semibold);
@@ -177,7 +207,11 @@ pub fn paint(
         ctx.move_to(value_x, (height - value_height) / 2.0);
         pangocairo::functions::show_layout(ctx, &value_layout);
 
-        if index + 1 < layout.slots.len() {
+        let separator = layout
+            .slots
+            .get(index + 1)
+            .is_some_and(|next| slot.slot.same_section(&next.slot));
+        if separator {
             let separator_x = slot.x as f64 + slot.width as f64;
             ctx.set_source_rgba(
                 separator_color.r,

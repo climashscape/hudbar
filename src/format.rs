@@ -1,6 +1,8 @@
 use crate::config::{Metric, Slot};
 use crate::model::{DiskSnapshot, Snapshot};
 
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
 pub fn value(slot: &Slot, snapshot: &Snapshot) -> String {
     let missing = "—".to_string();
     match slot.metric {
@@ -14,12 +16,17 @@ pub fn value(slot: &Slot, snapshot: &Snapshot) -> String {
             .unwrap_or(missing),
         Metric::RamUtil => snapshot
             .mem
-            .map(|mem| percent(mem.used_percent()))
+            .map(|mem| {
+                let used = mem.total_bytes.saturating_sub(mem.available_bytes);
+                gib_pair(used, mem.available_bytes)
+            })
             .unwrap_or(missing),
         Metric::VramUtil => snapshot
             .gpu
-            .and_then(|gpu| gpu.vram_percent())
-            .map(percent)
+            .map(|gpu| {
+                let unused = gpu.mem_total_bytes.saturating_sub(gpu.mem_used_bytes);
+                gib_pair(gpu.mem_used_bytes, unused)
+            })
             .unwrap_or(missing),
         Metric::GpuTemp => snapshot
             .gpu
@@ -81,9 +88,8 @@ pub fn value(slot: &Slot, snapshot: &Snapshot) -> String {
 
 pub fn typical_value(metric: Metric) -> &'static str {
     match metric {
-        Metric::GpuUtil | Metric::CpuUtil | Metric::RamUtil | Metric::VramUtil | Metric::GpuFan => {
-            "99%"
-        }
+        Metric::GpuUtil | Metric::CpuUtil | Metric::GpuFan => "99%",
+        Metric::RamUtil | Metric::VramUtil => "9.99/9.99G",
         Metric::GpuTemp | Metric::CpuTemp | Metric::DiskTemp => "99°C",
         Metric::GpuPower | Metric::CpuPower => "99W",
         Metric::GpuClock => "9999MHz",
@@ -95,11 +101,19 @@ pub fn typical_value(metric: Metric) -> &'static str {
 }
 
 pub fn bar_line(slots: &[Slot], snapshot: &Snapshot) -> String {
-    slots
-        .iter()
-        .map(|slot| format!("{} {}", slot.label, value(slot, snapshot)))
-        .collect::<Vec<_>>()
-        .join("  |  ")
+    let mut line = String::new();
+    for (index, slot) in slots.iter().enumerate() {
+        if index > 0 {
+            let separator = if slots[index - 1].same_section(slot) {
+                "  |  "
+            } else {
+                "    "
+            };
+            line.push_str(separator);
+        }
+        line.push_str(&format!("{} {}", slot.label, value(slot, snapshot)));
+    }
+    line
 }
 
 /// Human-readable throughput with SI units, sized for a compact HUD.
@@ -139,6 +153,14 @@ fn percent(value: f32) -> String {
     format!("{:.0}%", value.clamp(0.0, 100.0))
 }
 
+fn gib_pair(used_bytes: u64, unused_bytes: u64) -> String {
+    format!(
+        "{:.2}/{:.2}G",
+        used_bytes as f64 / GIB,
+        unused_bytes as f64 / GIB
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +172,7 @@ mod tests {
             metric,
             label: String::new(),
             disk: None,
+            group: None,
         }
     }
 
@@ -202,8 +225,18 @@ mod tests {
         let snap = snapshot();
         assert_eq!(value(&slot(Metric::GpuUtil), &snap), "5%");
         assert_eq!(value(&slot(Metric::CpuUtil), &snap), "12%");
-        assert_eq!(value(&slot(Metric::RamUtil), &snap), "44%");
-        assert_eq!(value(&slot(Metric::VramUtil), &snap), "25%");
+    }
+
+    #[test]
+    fn formats_ram_as_used_and_available_gib() {
+        let snap = snapshot();
+        assert_eq!(value(&slot(Metric::RamUtil), &snap), "14.00/18.00G");
+    }
+
+    #[test]
+    fn formats_vram_as_used_and_free_gib() {
+        let snap = snapshot();
+        assert_eq!(value(&slot(Metric::VramUtil), &snap), "3.00/9.00G");
     }
 
     #[test]
@@ -244,5 +277,23 @@ mod tests {
         assert_eq!(value(&slot(Metric::GpuUtil), &snap), "—");
         assert_eq!(value(&slot(Metric::NetRx), &snap), "—");
         assert_eq!(value(&slot(Metric::DiskTemp), &snap), "—");
+    }
+
+    #[test]
+    fn groups_cli_sections() {
+        let snap = snapshot();
+        let mut gpu = slot(Metric::GpuUtil);
+        gpu.label = "GPU".to_string();
+        gpu.group = Some("GPU".to_string());
+        let mut temp = slot(Metric::GpuTemp);
+        temp.label = "T".to_string();
+        temp.group = Some("GPU".to_string());
+        let mut cpu = slot(Metric::CpuUtil);
+        cpu.label = "CPU".to_string();
+        cpu.group = Some("CPU".to_string());
+        assert_eq!(
+            bar_line(&[gpu, temp, cpu], &snap),
+            "GPU 5%  |  T 43°C    CPU 12%"
+        );
     }
 }

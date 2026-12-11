@@ -37,6 +37,8 @@ pub struct General {
     pub padding_x: i32,
     pub padding_y: i32,
     pub slot_padding: i32,
+    #[serde(default = "default_section_gap")]
+    pub section_gap: i32,
     pub label_value_gap: i32,
     pub font_family: String,
     pub font_size_pt: f64,
@@ -65,6 +67,21 @@ pub struct Slot {
     /// Disk kernel name for `disk_temp` slots; `None` means the system disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<String>,
+    /// Optional section name; adjacent slots with the same group share a section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+impl Slot {
+    /// Named groups join only when both slots name the same group; consecutive
+    /// ungrouped slots form one default section.
+    pub fn same_section(&self, other: &Self) -> bool {
+        match (&self.group, &other.group) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -115,6 +132,10 @@ fn default_network_interface() -> String {
     "auto".to_string()
 }
 
+fn default_section_gap() -> i32 {
+    12
+}
+
 impl Config {
     pub fn default_config() -> Self {
         toml::from_str(DEFAULT_CONFIG).expect("embedded default config must parse")
@@ -156,6 +177,7 @@ impl Config {
             ("padding_x", self.general.padding_x),
             ("padding_y", self.general.padding_y),
             ("slot_padding", self.general.slot_padding),
+            ("section_gap", self.general.section_gap),
             ("label_value_gap", self.general.label_value_gap),
             ("margin_x", self.general.margin_x),
             ("margin_y", self.general.margin_y),
@@ -226,6 +248,13 @@ impl Config {
             if slot.label.trim().is_empty() {
                 slot.label = slot.metric.default_label().to_string();
             }
+            let group = slot
+                .group
+                .as_deref()
+                .map(str::trim)
+                .filter(|group| !group.is_empty())
+                .map(str::to_string);
+            slot.group = group;
             if slot.metric == Metric::DiskTemp {
                 let normalized = {
                     let disk = slot
@@ -275,6 +304,7 @@ mod tests {
         let config = Config::default_config();
         assert_eq!(config.slots.len(), 4);
         assert_eq!(config.general.interval_ms, 1000);
+        assert_eq!(config.general.section_gap, 12);
     }
 
     #[test]
@@ -307,11 +337,13 @@ mod tests {
                 metric: Metric::DiskTemp,
                 label: "SYS".to_string(),
                 disk: None,
+                group: None,
             },
             Slot {
                 metric: Metric::DiskTemp,
                 label: "DATA".to_string(),
                 disk: Some("nvme0n1".to_string()),
+                group: None,
             },
         ];
         config.normalize().unwrap();
@@ -326,11 +358,13 @@ mod tests {
                 metric: Metric::DiskTemp,
                 label: "A".to_string(),
                 disk: Some("nvme0n1".to_string()),
+                group: None,
             },
             Slot {
                 metric: Metric::DiskTemp,
                 label: "B".to_string(),
                 disk: Some("nvme0n1".to_string()),
+                group: None,
             },
         ];
         assert!(config.normalize().is_err());
@@ -338,5 +372,40 @@ mod tests {
         let mut config = Config::default_config();
         config.slots[0].disk = Some("nvme0n1".to_string());
         assert!(config.normalize().is_err());
+    }
+
+    #[test]
+    fn joins_same_sections() {
+        let mut config = Config::default_config();
+        config.slots = vec![
+            Slot {
+                metric: Metric::GpuUtil,
+                label: "GPU".to_string(),
+                disk: None,
+                group: Some("GPU".to_string()),
+            },
+            Slot {
+                metric: Metric::GpuTemp,
+                label: "GPU T".to_string(),
+                disk: None,
+                group: Some("GPU".to_string()),
+            },
+            Slot {
+                metric: Metric::CpuUtil,
+                label: "CPU".to_string(),
+                disk: None,
+                group: Some("CPU".to_string()),
+            },
+        ];
+        config.normalize().unwrap();
+        assert!(config.slots[0].same_section(&config.slots[1]));
+        assert!(!config.slots[1].same_section(&config.slots[2]));
+
+        let mut ungrouped_a = config.slots[0].clone();
+        ungrouped_a.group = None;
+        let mut ungrouped_b = config.slots[1].clone();
+        ungrouped_b.group = None;
+        assert!(ungrouped_a.same_section(&ungrouped_b));
+        assert!(!ungrouped_a.same_section(&config.slots[0]));
     }
 }
