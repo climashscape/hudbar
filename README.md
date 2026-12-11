@@ -99,7 +99,7 @@ label = "VRAM"
 
 Available metrics: `gpu_util`, `cpu_util`, `ram_util`, `vram_util`,
 `gpu_temp`, `cpu_temp`, `gpu_power`, `cpu_power`, `gpu_clock`, `cpu_clock`,
-`fps`, `latency`. The last two are desktop placeholders and render as `N/A`.
+`gpu_fan`, `fps`, `latency`. The last two are desktop placeholders and render as `N/A`.
 
 A compact layout matching NVIDIA's statistics bar uses `fps`, `gpu_util`,
 `cpu_util` and `latency` in that order. Labels are configurable, so Chinese

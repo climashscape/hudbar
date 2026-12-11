@@ -57,13 +57,20 @@ pub fn value(metric: Metric, snapshot: &Snapshot) -> String {
                 }
             })
             .unwrap_or(missing),
+        Metric::GpuFan => snapshot
+            .gpu
+            .and_then(|gpu| gpu.fan_percent)
+            .map(|value| format!("{value}%"))
+            .unwrap_or(missing),
         Metric::Fps | Metric::Latency => "N/A".to_string(),
     }
 }
 
 pub fn typical_value(metric: Metric) -> &'static str {
     match metric {
-        Metric::GpuUtil | Metric::CpuUtil | Metric::RamUtil | Metric::VramUtil => "99%",
+        Metric::GpuUtil | Metric::CpuUtil | Metric::RamUtil | Metric::VramUtil | Metric::GpuFan => {
+            "99%"
+        }
         Metric::GpuTemp | Metric::CpuTemp => "99°C",
         Metric::GpuPower | Metric::CpuPower => "99W",
         Metric::GpuClock => "9999MHz",
@@ -130,6 +137,7 @@ mod tests {
         let snap = snapshot();
         assert_eq!(value(Metric::GpuTemp, &snap), "43°C");
         assert_eq!(value(Metric::GpuPower, &snap), "30W");
+        assert_eq!(value(Metric::GpuFan, &snap), "30%");
         assert_eq!(value(Metric::CpuClock, &snap), "2.4GHz");
         assert_eq!(value(Metric::Fps, &snap), "N/A");
     }

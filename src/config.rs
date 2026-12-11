@@ -75,6 +75,7 @@ pub enum Metric {
     CpuPower,
     GpuClock,
     CpuClock,
+    GpuFan,
     Fps,
     Latency,
 }
@@ -92,6 +93,7 @@ impl Metric {
             Self::CpuPower => "CPU W",
             Self::GpuClock => "GPU CLK",
             Self::CpuClock => "CPU CLK",
+            Self::GpuFan => "GPU FAN",
             Self::Fps => "FPS",
             Self::Latency => "LAT",
         }

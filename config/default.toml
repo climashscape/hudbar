@@ -8,6 +8,7 @@
 #   gpu_temp, cpu_temp
 #   gpu_power, cpu_power
 #   gpu_clock, cpu_clock
+#   gpu_fan
 #   fps, latency          (desktop placeholders; shown as N/A)
 #
 # interval_ms, gpu_index, cpu_iowait_as_busy and hotkey are read at startup.
@@ -19,25 +20,25 @@ gpu_index = 0
 cpu_iowait_as_busy = false
 
 monitor = "primary"          # "primary" or a monitor index such as "0"
-position = "top-right"       # top-left, top-center, top-right, middle-*, bottom-*
+position = "top-center"      # top-left, top-center, top-right, middle-*, bottom-*
 margin_x = 24
-margin_y = 24
+margin_y = 4
 offset_x = 0
 offset_y = 0
 
-bar_height = 64
-padding_x = 12
-padding_y = 10
-slot_padding = 10
-label_value_gap = 6
+bar_height = 28
+padding_x = 8
+padding_y = 6
+slot_padding = 6
+label_value_gap = 4
 font_family = "Sans"
-font_size_pt = 14.0
+font_size_pt = 9.0
 
 background_color = "#000000"
 background_opacity = 0.72
 border_color = "#FFFFFF"
 border_opacity = 0.18
-corner_radius = 4.0
+corner_radius = 3.0
 label_color = "#D8D8D8"
 value_color = "#FFFFFF"
 separator_color = "#FFFFFF"
