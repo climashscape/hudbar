@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hudbar
+GenericName=Resource Usage Bar
+Comment=Lightweight GPU, CPU and memory usage bar
+Exec=hudbar
+Icon=hudbar
+Terminal=false
+Categories=System;Monitor;
+StartupNotify=false

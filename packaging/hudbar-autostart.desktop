@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Hudbar
+Comment=Lightweight resource usage bar
+Exec=hudbar
+Icon=hudbar
+Terminal=false
+X-GNOME-Autostart-enabled=true

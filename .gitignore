@@ -1,0 +1,17 @@
+# Build output
+/target/
+
+# Local cognition index; never part of the published tree
+.aoci/
+aoci.txt
+aoci.meta.txt
+aoci.code.txt
+AGENTS.md
+
+# Development log; local only
+log/
+
+# Credentials; keep examples trackable
+.env
+.env.*
+!.env.example
