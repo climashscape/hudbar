@@ -46,7 +46,7 @@ impl ValidationReport {
 
 pub fn run(config: &Config, duration_s: u64) -> Result<ValidationReport> {
     let duration_s = duration_s.max(2);
-    let mut sampler = Sampler::new(config.general.gpu_index, config.general.cpu_iowait_as_busy);
+    let mut sampler = Sampler::new(&config.general);
     let _ = sampler.sample();
     thread::sleep(Duration::from_millis(1000));
     let cpu_ticks_start = self_cpu_ticks();

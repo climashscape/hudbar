@@ -23,6 +23,8 @@ pub struct General {
     pub interval_ms: u64,
     pub gpu_index: u32,
     pub cpu_iowait_as_busy: bool,
+    #[serde(default = "default_network_interface")]
+    pub network_interface: String,
 
     pub monitor: String,
     pub position: String,
@@ -60,6 +62,9 @@ pub struct General {
 pub struct Slot {
     pub metric: Metric,
     pub label: String,
+    /// Disk kernel name for `disk_temp` slots; `None` means the system disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -76,6 +81,9 @@ pub enum Metric {
     GpuClock,
     CpuClock,
     GpuFan,
+    NetRx,
+    NetTx,
+    DiskTemp,
     Fps,
     Latency,
 }
@@ -94,10 +102,17 @@ impl Metric {
             Self::GpuClock => "GPU CLK",
             Self::CpuClock => "CPU CLK",
             Self::GpuFan => "GPU FAN",
+            Self::NetRx => "↓",
+            Self::NetTx => "↑",
+            Self::DiskTemp => "DISK",
             Self::Fps => "FPS",
             Self::Latency => "LAT",
         }
     }
+}
+
+fn default_network_interface() -> String {
+    "auto".to_string()
 }
 
 impl Config {
@@ -193,13 +208,52 @@ impl Config {
         if self.slots.is_empty() {
             bail!("at least one [[slots]] entry is required");
         }
+        let interface = self.general.network_interface.trim();
+        if interface.is_empty() {
+            bail!("network_interface must not be empty");
+        }
+        if interface != "auto"
+            && (interface.len() > 15
+                || interface.contains('/')
+                || interface.chars().any(char::is_whitespace))
+        {
+            bail!("network_interface must be \"auto\" or a Linux interface name");
+        }
+        self.general.network_interface = interface.to_string();
+
         let mut seen = HashSet::new();
         for slot in &mut self.slots {
             if slot.label.trim().is_empty() {
                 slot.label = slot.metric.default_label().to_string();
             }
-            if !seen.insert(slot.metric) {
-                bail!("duplicate metric {:?} in [[slots]]", slot.metric);
+            if slot.metric == Metric::DiskTemp {
+                let normalized = {
+                    let disk = slot
+                        .disk
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|d| !d.is_empty());
+                    match disk {
+                        None | Some("auto") => None,
+                        Some(disk)
+                            if disk
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
+                        {
+                            Some(disk.to_string())
+                        }
+                        Some(_) => bail!("disk must be \"auto\" or a kernel disk name"),
+                    }
+                };
+                slot.disk = normalized;
+            } else if slot.disk.is_some() {
+                bail!("disk is only valid for disk_temp slots");
+            }
+            if !seen.insert((slot.metric, slot.disk.clone())) {
+                match &slot.disk {
+                    Some(disk) => bail!("duplicate metric {:?} for disk {disk}", slot.metric),
+                    None => bail!("duplicate metric {:?} in [[slots]]", slot.metric),
+                }
             }
         }
         Ok(())
@@ -236,5 +290,53 @@ mod tests {
         config.slots[0].label.clear();
         config.normalize().unwrap();
         assert_eq!(config.slots[0].label, "GPU");
+    }
+
+    #[test]
+    fn missing_network_interface_defaults_to_auto() {
+        let text = DEFAULT_CONFIG.replace("network_interface = \"auto\"\n", "");
+        let config: Config = toml::from_str(&text).unwrap();
+        assert_eq!(config.general.network_interface, "auto");
+    }
+
+    #[test]
+    fn allows_one_disk_slot_per_disk() {
+        let mut config = Config::default_config();
+        config.slots = vec![
+            Slot {
+                metric: Metric::DiskTemp,
+                label: "SYS".to_string(),
+                disk: None,
+            },
+            Slot {
+                metric: Metric::DiskTemp,
+                label: "DATA".to_string(),
+                disk: Some("nvme0n1".to_string()),
+            },
+        ];
+        config.normalize().unwrap();
+        assert_eq!(config.slots[1].disk.as_deref(), Some("nvme0n1"));
+    }
+
+    #[test]
+    fn rejects_duplicate_disk_and_misplaced_disk() {
+        let mut config = Config::default_config();
+        config.slots = vec![
+            Slot {
+                metric: Metric::DiskTemp,
+                label: "A".to_string(),
+                disk: Some("nvme0n1".to_string()),
+            },
+            Slot {
+                metric: Metric::DiskTemp,
+                label: "B".to_string(),
+                disk: Some("nvme0n1".to_string()),
+            },
+        ];
+        assert!(config.normalize().is_err());
+
+        let mut config = Config::default_config();
+        config.slots[0].disk = Some("nvme0n1".to_string());
+        assert!(config.normalize().is_err());
     }
 }

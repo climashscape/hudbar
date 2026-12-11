@@ -65,6 +65,13 @@ enum CliCommand {
         #[arg(long, value_name = "N")]
         count: Option<usize>,
     },
+    /// List physical disks, their temperatures and the system disk.
+    Disks,
+    /// Show per-interface throughput and the interface used by "auto".
+    Net {
+        #[arg(long, default_value_t = 1000, value_name = "MS")]
+        interval: u64,
+    },
     /// Compare readings with nvidia-smi, top, free and sensors.
     Validate {
         #[arg(long, default_value_t = 30, value_name = "SECONDS")]
@@ -106,6 +113,8 @@ fn run(cli: Cli) -> Result<()> {
             interval,
             count,
         }) => watch(cli.config, json, interval, count),
+        Some(CliCommand::Disks) => disks(),
+        Some(CliCommand::Net { interval }) => net(cli.config, interval),
         Some(CliCommand::Validate { duration, json }) => validate(cli.config, duration, json),
         Some(CliCommand::InstallAutostart) => install_autostart(),
         Some(CliCommand::UninstallAutostart) => uninstall_autostart(),
@@ -149,7 +158,7 @@ fn send(command: Command) -> Result<()> {
 
 fn once(config_path: Option<PathBuf>, json: bool) -> Result<()> {
     let (config, _) = Config::load(config_path)?;
-    let mut sampler = Sampler::new(config.general.gpu_index, config.general.cpu_iowait_as_busy);
+    let mut sampler = Sampler::new(&config.general);
     let _ = sampler.sample();
     thread::sleep(Duration::from_millis(600));
     let snapshot = sampler.sample();
@@ -171,7 +180,7 @@ fn watch(
     let interval = interval
         .unwrap_or(config.general.interval_ms)
         .clamp(200, 10_000);
-    let mut sampler = Sampler::new(config.general.gpu_index, config.general.cpu_iowait_as_busy);
+    let mut sampler = Sampler::new(&config.general);
     let _ = sampler.sample();
     thread::sleep(Duration::from_millis(interval.min(1000)));
     let mut emitted = 0usize;
@@ -188,6 +197,60 @@ fn watch(
         std::io::stdout().flush()?;
         emitted += 1;
         thread::sleep(Duration::from_millis(interval));
+    }
+    Ok(())
+}
+
+fn disks() -> Result<()> {
+    let disks = sampler::disk::list();
+    if disks.is_empty() {
+        println!("no physical disks found");
+        return Ok(());
+    }
+    println!("{:<10}  {:<32}  {:>6}  ROLE", "NAME", "MODEL", "TEMP");
+    for disk in disks {
+        let temp = disk
+            .temp_c
+            .map(|temp| format!("{temp:.0}°C"))
+            .unwrap_or_else(|| "—".to_string());
+        println!(
+            "{:<10}  {:<32}  {:>6}  {}",
+            disk.name,
+            disk.model,
+            temp,
+            if disk.is_system { "system" } else { "" }
+        );
+    }
+    Ok(())
+}
+
+fn net(config_path: Option<PathBuf>, interval_ms: u64) -> Result<()> {
+    let (config, _) = Config::load(config_path)?;
+    let interval = Duration::from_millis(interval_ms.clamp(200, 10_000));
+    let rates = sampler::net::interface_rates(interval);
+    let selected = sampler::net::resolve_interface(&config.general.network_interface);
+    println!(
+        "network_interface = {} (selected: {})",
+        config.general.network_interface,
+        selected.as_deref().unwrap_or("—")
+    );
+    println!(
+        " {:<11}  {:<8}  {:>10}  {:>10}",
+        "INTERFACE", "STATE", "RX", "TX"
+    );
+    for rate in rates {
+        let marker = if selected.as_deref() == Some(rate.name.as_str()) {
+            "*"
+        } else {
+            " "
+        };
+        println!(
+            "{marker}{:<11}  {:<8}  {:>10}  {:>10}",
+            rate.name,
+            rate.state,
+            format::rate(rate.rx_bytes_per_sec),
+            format::rate(rate.tx_bytes_per_sec)
+        );
     }
     Ok(())
 }

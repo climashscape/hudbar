@@ -9,15 +9,21 @@
 #   gpu_power, cpu_power
 #   gpu_clock, cpu_clock
 #   gpu_fan
+#   net_rx, net_tx        (throughput on network_interface)
+#   disk_temp             (set disk = "nvme0n1" in the slot for a specific disk)
 #   fps, latency          (desktop placeholders; shown as N/A)
 #
-# interval_ms, gpu_index, cpu_iowait_as_busy and hotkey are read at startup.
-# Everything else can be changed with `hudbar reload`.
+# interval_ms, gpu_index, cpu_iowait_as_busy, network_interface and hotkey are
+# read at startup. Everything else can be changed with `hudbar reload`.
 
 [general]
 interval_ms = 1000
 gpu_index = 0
 cpu_iowait_as_busy = false
+# "auto" follows the default route; or name an interface such as "wlo1".
+# With a TUN (Clash, VPN), choose "auto" for the physical link or the TUN name
+# for application traffic.
+network_interface = "auto"
 
 monitor = "primary"          # "primary" or a monitor index such as "0"
 position = "top-center"      # top-left, top-center, top-right, middle-*, bottom-*
@@ -64,6 +70,24 @@ label = "RAM"
 [[slots]]
 metric = "vram_util"
 label = "VRAM"
+
+# Network throughput and disk temperature, ready to enable:
+#
+# [[slots]]
+# metric = "net_rx"
+# label = "↓"
+#
+# [[slots]]
+# metric = "net_tx"
+# label = "↑"
+#
+# [[slots]]
+# metric = "disk_temp"
+# label = "SSD"
+# disk = "auto"            # "auto" is the disk backing /; or "nvme0n1", "sdb"
+#
+# `hudbar net` lists per-interface rates; `hudbar disks` lists disk names and
+# temperatures.
 
 # A 1:1 layout matching NVIDIA's compact statistics bar:
 #

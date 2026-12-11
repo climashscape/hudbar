@@ -1,9 +1,9 @@
 use crate::config::{Metric, Slot};
-use crate::model::Snapshot;
+use crate::model::{DiskSnapshot, Snapshot};
 
-pub fn value(metric: Metric, snapshot: &Snapshot) -> String {
+pub fn value(slot: &Slot, snapshot: &Snapshot) -> String {
     let missing = "—".to_string();
-    match metric {
+    match slot.metric {
         Metric::GpuUtil => snapshot
             .gpu
             .map(|gpu| percent(gpu.util_percent as f32))
@@ -62,6 +62,19 @@ pub fn value(metric: Metric, snapshot: &Snapshot) -> String {
             .and_then(|gpu| gpu.fan_percent)
             .map(|value| format!("{value}%"))
             .unwrap_or(missing),
+        Metric::NetRx => snapshot
+            .net
+            .as_ref()
+            .map(|net| rate(net.rx_bytes_per_sec))
+            .unwrap_or(missing),
+        Metric::NetTx => snapshot
+            .net
+            .as_ref()
+            .map(|net| rate(net.tx_bytes_per_sec))
+            .unwrap_or(missing),
+        Metric::DiskTemp => disk(slot, snapshot)
+            .map(|disk| format!("{:.0}°C", disk.temp_c))
+            .unwrap_or(missing),
         Metric::Fps | Metric::Latency => "N/A".to_string(),
     }
 }
@@ -71,10 +84,11 @@ pub fn typical_value(metric: Metric) -> &'static str {
         Metric::GpuUtil | Metric::CpuUtil | Metric::RamUtil | Metric::VramUtil | Metric::GpuFan => {
             "99%"
         }
-        Metric::GpuTemp | Metric::CpuTemp => "99°C",
+        Metric::GpuTemp | Metric::CpuTemp | Metric::DiskTemp => "99°C",
         Metric::GpuPower | Metric::CpuPower => "99W",
         Metric::GpuClock => "9999MHz",
         Metric::CpuClock => "9.9GHz",
+        Metric::NetRx | Metric::NetTx => "99.9MB/s",
         Metric::Fps => "999",
         Metric::Latency => "999ms",
     }
@@ -83,9 +97,42 @@ pub fn typical_value(metric: Metric) -> &'static str {
 pub fn bar_line(slots: &[Slot], snapshot: &Snapshot) -> String {
     slots
         .iter()
-        .map(|slot| format!("{} {}", slot.label, value(slot.metric, snapshot)))
+        .map(|slot| format!("{} {}", slot.label, value(slot, snapshot)))
         .collect::<Vec<_>>()
         .join("  |  ")
+}
+
+/// Human-readable throughput with SI units, sized for a compact HUD.
+pub fn rate(bytes_per_sec: f64) -> String {
+    const KILO: f64 = 1000.0;
+    let bytes = bytes_per_sec.max(0.0);
+    if bytes < KILO {
+        format!("{bytes:.0} B/s")
+    } else if bytes < 9.95 * KILO {
+        format!("{:.1} KB/s", bytes / KILO)
+    } else if bytes < 999.5 * KILO {
+        format!("{:.0} KB/s", bytes / KILO)
+    } else if bytes < 9.95 * KILO * KILO {
+        format!("{:.1} MB/s", bytes / KILO / KILO)
+    } else if bytes < 999.5 * KILO * KILO {
+        format!("{:.0} MB/s", bytes / KILO / KILO)
+    } else {
+        format!("{:.1} GB/s", bytes / KILO / KILO / KILO)
+    }
+}
+
+fn disk<'a>(slot: &Slot, snapshot: &'a Snapshot) -> Option<&'a DiskSnapshot> {
+    match slot.disk.as_deref() {
+        Some(name) => snapshot
+            .disks
+            .iter()
+            .find(|disk| disk.name.eq_ignore_ascii_case(name)),
+        None => snapshot
+            .disks
+            .iter()
+            .find(|disk| disk.is_system)
+            .or_else(|| (snapshot.disks.len() == 1).then(|| &snapshot.disks[0])),
+    }
 }
 
 fn percent(value: f32) -> String {
@@ -95,8 +142,16 @@ fn percent(value: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CpuSnapshot, GpuSnapshot, MemSnapshot};
+    use crate::model::{CpuSnapshot, GpuSnapshot, MemSnapshot, NetSnapshot};
     use std::time::UNIX_EPOCH;
+
+    fn slot(metric: Metric) -> Slot {
+        Slot {
+            metric,
+            label: String::new(),
+            disk: None,
+        }
+    }
 
     fn snapshot() -> Snapshot {
         Snapshot {
@@ -120,31 +175,74 @@ mod tests {
                 clock_mhz: Some(825),
                 fan_percent: Some(30),
             }),
+            net: Some(NetSnapshot {
+                interface: "wlo1".to_string(),
+                rx_bytes_per_sec: 1_234_567.0,
+                tx_bytes_per_sec: 12_345.0,
+            }),
+            disks: vec![
+                DiskSnapshot {
+                    name: "nvme0n1".to_string(),
+                    model: "data".to_string(),
+                    temp_c: 44.4,
+                    is_system: false,
+                },
+                DiskSnapshot {
+                    name: "nvme1n1".to_string(),
+                    model: "system".to_string(),
+                    temp_c: 57.6,
+                    is_system: true,
+                },
+            ],
         }
     }
 
     #[test]
     fn formats_percentages() {
         let snap = snapshot();
-        assert_eq!(value(Metric::GpuUtil, &snap), "5%");
-        assert_eq!(value(Metric::CpuUtil, &snap), "12%");
-        assert_eq!(value(Metric::RamUtil, &snap), "44%");
-        assert_eq!(value(Metric::VramUtil, &snap), "25%");
+        assert_eq!(value(&slot(Metric::GpuUtil), &snap), "5%");
+        assert_eq!(value(&slot(Metric::CpuUtil), &snap), "12%");
+        assert_eq!(value(&slot(Metric::RamUtil), &snap), "44%");
+        assert_eq!(value(&slot(Metric::VramUtil), &snap), "25%");
     }
 
     #[test]
     fn formats_units() {
         let snap = snapshot();
-        assert_eq!(value(Metric::GpuTemp, &snap), "43°C");
-        assert_eq!(value(Metric::GpuPower, &snap), "30W");
-        assert_eq!(value(Metric::GpuFan, &snap), "30%");
-        assert_eq!(value(Metric::CpuClock, &snap), "2.4GHz");
-        assert_eq!(value(Metric::Fps, &snap), "N/A");
+        assert_eq!(value(&slot(Metric::GpuTemp), &snap), "43°C");
+        assert_eq!(value(&slot(Metric::GpuPower), &snap), "30W");
+        assert_eq!(value(&slot(Metric::GpuFan), &snap), "30%");
+        assert_eq!(value(&slot(Metric::CpuClock), &snap), "2.4GHz");
+        assert_eq!(value(&slot(Metric::Fps), &snap), "N/A");
+    }
+
+    #[test]
+    fn formats_network_rates() {
+        let snap = snapshot();
+        assert_eq!(value(&slot(Metric::NetRx), &snap), "1.2 MB/s");
+        assert_eq!(value(&slot(Metric::NetTx), &snap), "12 KB/s");
+        assert_eq!(rate(0.0), "0 B/s");
+        assert_eq!(rate(999.0), "999 B/s");
+        assert_eq!(rate(1_500.0), "1.5 KB/s");
+        assert_eq!(rate(9_960.0), "10 KB/s");
+        assert_eq!(rate(999_600.0), "1.0 MB/s");
+        assert_eq!(rate(1_234_567_890.0), "1.2 GB/s");
+    }
+
+    #[test]
+    fn formats_disk_temperature() {
+        let snap = snapshot();
+        assert_eq!(value(&slot(Metric::DiskTemp), &snap), "58°C");
+        let mut explicit = slot(Metric::DiskTemp);
+        explicit.disk = Some("nvme0n1".to_string());
+        assert_eq!(value(&explicit, &snap), "44°C");
     }
 
     #[test]
     fn missing_values_use_dash() {
         let snap = Snapshot::default();
-        assert_eq!(value(Metric::GpuUtil, &snap), "—");
+        assert_eq!(value(&slot(Metric::GpuUtil), &snap), "—");
+        assert_eq!(value(&slot(Metric::NetRx), &snap), "—");
+        assert_eq!(value(&slot(Metric::DiskTemp), &snap), "—");
     }
 }

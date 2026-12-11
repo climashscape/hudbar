@@ -8,6 +8,8 @@ pub struct Snapshot {
     pub cpu: Option<CpuSnapshot>,
     pub mem: Option<MemSnapshot>,
     pub gpu: Option<GpuSnapshot>,
+    pub net: Option<NetSnapshot>,
+    pub disks: Vec<DiskSnapshot>,
 }
 
 impl Default for Snapshot {
@@ -17,6 +19,8 @@ impl Default for Snapshot {
             cpu: None,
             mem: None,
             gpu: None,
+            net: None,
+            disks: Vec::new(),
         }
     }
 }
@@ -65,6 +69,21 @@ impl GpuSnapshot {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct NetSnapshot {
+    pub interface: String,
+    pub rx_bytes_per_sec: f64,
+    pub tx_bytes_per_sec: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiskSnapshot {
+    pub name: String,
+    pub model: String,
+    pub temp_c: f32,
+    pub is_system: bool,
+}
+
 impl Snapshot {
     pub fn timestamp_ms(&self) -> u64 {
         self.timestamp
@@ -101,11 +120,32 @@ impl Snapshot {
                 "fan_percent": g.fan_percent,
             })
         });
+        let network = self.net.as_ref().map(|n| {
+            json!({
+                "interface": n.interface,
+                "rx_bytes_per_sec": round1(n.rx_bytes_per_sec),
+                "tx_bytes_per_sec": round1(n.tx_bytes_per_sec),
+            })
+        });
+        let disks: Vec<_> = self
+            .disks
+            .iter()
+            .map(|d| {
+                json!({
+                    "name": d.name,
+                    "model": d.model,
+                    "temp_c": round1(d.temp_c as f64),
+                    "system": d.is_system,
+                })
+            })
+            .collect();
         json!({
             "timestamp_ms": self.timestamp_ms(),
             "cpu": cpu,
             "memory": memory,
             "gpu": gpu,
+            "network": network,
+            "disks": disks,
         })
     }
 }

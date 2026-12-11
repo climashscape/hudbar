@@ -1,11 +1,14 @@
 mod cpu;
+pub mod disk;
 mod gpu;
 mod hwmon;
 mod mem;
+pub mod net;
 mod rapl;
 
 use std::time::SystemTime;
 
+use crate::config::General;
 use crate::model::{CpuSnapshot, Snapshot};
 
 pub struct Sampler {
@@ -15,11 +18,13 @@ pub struct Sampler {
     cpu_power: Option<rapl::Rapl>,
     gpu: Option<gpu::GpuSampler>,
     gpu_error_logged: bool,
+    net: net::NetSampler,
+    disks: disk::DiskSampler,
 }
 
 impl Sampler {
-    pub fn new(gpu_index: u32, iowait_as_busy: bool) -> Self {
-        let gpu = match gpu::GpuSampler::new(gpu_index) {
+    pub fn new(general: &General) -> Self {
+        let gpu = match gpu::GpuSampler::new(general.gpu_index) {
             Ok(gpu) => Some(gpu),
             Err(error) => {
                 log::warn!("GPU metrics unavailable: {error:#}");
@@ -27,12 +32,14 @@ impl Sampler {
             }
         };
         Self {
-            cpu: cpu::CpuSampler::new(iowait_as_busy),
+            cpu: cpu::CpuSampler::new(general.cpu_iowait_as_busy),
             cpu_clock: cpu::CpuClock::discover(),
             cpu_temp: hwmon::HwmonTemp::discover(),
             cpu_power: rapl::Rapl::discover(),
             gpu,
             gpu_error_logged: false,
+            net: net::NetSampler::new(&general.network_interface),
+            disks: disk::DiskSampler::new(),
         }
     }
 
@@ -75,6 +82,8 @@ impl Sampler {
             cpu,
             mem,
             gpu,
+            net: self.net.sample(),
+            disks: self.disks.sample(),
         }
     }
 }

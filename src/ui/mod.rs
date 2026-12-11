@@ -61,12 +61,11 @@ pub fn run(config: Config, config_path: PathBuf, commands: Receiver<Command>) ->
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let sampler_snapshot = Arc::clone(&snapshot);
     let interval = config.general.interval_ms;
-    let gpu_index = config.general.gpu_index;
-    let iowait_as_busy = config.general.cpu_iowait_as_busy;
+    let sampler_general = config.general.clone();
     std::thread::Builder::new()
         .name("hudbar-sampler".into())
         .spawn(move || {
-            let mut sampler = Sampler::new(gpu_index, iowait_as_busy);
+            let mut sampler = Sampler::new(&sampler_general);
             loop {
                 let sample = sampler.sample();
                 if let Ok(mut guard) = sampler_snapshot.lock() {

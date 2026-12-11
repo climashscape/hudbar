@@ -53,7 +53,7 @@ pub fn measure(
         let (label_px, _) = label_layout.pixel_size();
         let label_width = label_px;
 
-        let value_text = format::value(slot.metric, snapshot);
+        let value_text = format::value(slot, snapshot);
         let value_layout = area.create_pango_layout(Some(value_text.as_str()));
         value_layout.set_font_description(Some(&value_font));
         let (value_px, _) = value_layout.pixel_size();
@@ -159,7 +159,7 @@ pub fn paint(
         let label_width = label_px as f64;
         let label_height = label_py as f64;
 
-        let value_text = format::value(slot.slot.metric, snapshot);
+        let value_text = format::value(&slot.slot, snapshot);
         let value_layout = area.create_pango_layout(Some(value_text.as_str()));
         value_layout.set_font_description(Some(&value_font));
         let (_, value_py) = value_layout.pixel_size();
