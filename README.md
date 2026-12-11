@@ -1,5 +1,8 @@
 # hudbar
 
+[![CI](https://github.com/climashscape/hudbar/actions/workflows/ci.yml/badge.svg)](https://github.com/climashscape/hudbar/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A single-row desktop HUD for Linux that shows GPU, CPU, RAM and VRAM usage as
 percentages. It reads kernel counters and NVIDIA NVML directly, runs at 1 Hz,
 and stays out of the way: no root, no network, no telemetry.

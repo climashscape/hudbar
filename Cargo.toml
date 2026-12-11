@@ -6,6 +6,7 @@ rust-version = "1.85"
 description = "A lightweight, accurate resource usage bar for Linux desktops"
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/climashscape/hudbar"
 keywords = ["system-monitor", "gtk", "nvidia", "hud"]
 categories = ["command-line-utilities", "gui"]
 
