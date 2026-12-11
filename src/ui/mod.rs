@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{cairo, gdk, glib};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
@@ -18,11 +19,16 @@ use crate::model::Snapshot;
 use crate::paths;
 use crate::sampler::Sampler;
 
+const LONG_PRESS_MS: u64 = 600;
+const LONG_PRESS_TOLERANCE: f64 = 8.0;
+
 struct UiState {
     config: Config,
     layout: draw::BarLayout,
     value_widths: Vec<i32>,
     drag: Option<DragState>,
+    press: Option<PressState>,
+    press_generation: u64,
     position_override: Option<(i32, i32)>,
     config_path: PathBuf,
     last_timestamp: u64,
@@ -34,6 +40,13 @@ struct DragState {
     start_root_y: f64,
     start_window_x: i32,
     start_window_y: i32,
+}
+
+#[derive(Clone, Copy)]
+struct PressState {
+    start_root_x: f64,
+    start_root_y: f64,
+    generation: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -108,6 +121,8 @@ pub fn run(config: Config, config_path: PathBuf, commands: Receiver<Command>) ->
         layout,
         value_widths,
         drag: None,
+        press: None,
+        press_generation: 0,
         position_override: load_position(),
         config_path,
         last_timestamp: 0,
@@ -142,12 +157,32 @@ pub fn run(config: Config, config_path: PathBuf, commands: Receiver<Command>) ->
         area.connect_button_press_event(move |_, event| {
             if event.button() == 1 {
                 let (root_x, root_y) = event.root();
-                let (window_x, window_y) = press_window.position();
-                press_state.borrow_mut().drag = Some(DragState {
+                let mut state = press_state.borrow_mut();
+                state.press_generation = state.press_generation.wrapping_add(1);
+                let generation = state.press_generation;
+                state.press = Some(PressState {
                     start_root_x: root_x,
                     start_root_y: root_y,
-                    start_window_x: window_x,
-                    start_window_y: window_y,
+                    generation,
+                });
+                let timeout_state = Rc::clone(&press_state);
+                let timeout_window = press_window.clone();
+                glib::timeout_add_local_once(Duration::from_millis(LONG_PRESS_MS), move || {
+                    let mut state = timeout_state.borrow_mut();
+                    let Some(press) = state.press.filter(|press| press.generation == generation)
+                    else {
+                        return;
+                    };
+                    let (root_x, root_y) =
+                        pointer_root_position().unwrap_or((press.start_root_x, press.start_root_y));
+                    let (window_x, window_y) = timeout_window.position();
+                    state.press = None;
+                    state.drag = Some(DragState {
+                        start_root_x: root_x,
+                        start_root_y: root_y,
+                        start_window_x: window_x,
+                        start_window_y: window_y,
+                    });
                 });
             }
             glib::Propagation::Proceed
@@ -159,6 +194,15 @@ pub fn run(config: Config, config_path: PathBuf, commands: Receiver<Command>) ->
         let motion_window = window.clone();
         area.connect_motion_notify_event(move |_, event| {
             let mut state = motion_state.borrow_mut();
+            let (root_x, root_y) = event.root();
+            if let Some(press) = state.press {
+                if (root_x - press.start_root_x).hypot(root_y - press.start_root_y)
+                    > LONG_PRESS_TOLERANCE
+                {
+                    state.press = None;
+                }
+                return glib::Propagation::Proceed;
+            }
             let drag = state.drag.map(|drag| {
                 (
                     drag.start_root_x,
@@ -167,7 +211,6 @@ pub fn run(config: Config, config_path: PathBuf, commands: Receiver<Command>) ->
                     drag.start_window_y,
                 )
             });
-            let (root_x, root_y) = event.root();
             if let Some((start_root_x, start_root_y, start_window_x, start_window_y)) = drag {
                 let x = start_window_x + (root_x - start_root_x) as i32;
                 let y = start_window_y + (root_y - start_root_y) as i32;
@@ -183,6 +226,7 @@ pub fn run(config: Config, config_path: PathBuf, commands: Receiver<Command>) ->
         area.connect_button_release_event(move |_, event| {
             if event.button() == 1 {
                 let mut state = release_state.borrow_mut();
+                state.press = None;
                 state.drag = None;
                 if let Some((x, y)) = state.position_override {
                     save_position(x, y);
@@ -279,8 +323,31 @@ fn toggle_window(window: &gtk::Window, state: &UiState) {
 fn apply_window(window: &gtk::Window, config: &Config) {
     window.set_keep_above(config.general.always_on_top);
     if let Some(gdk_window) = window.window() {
+        // GTK3's X11 backend ignores set_pass_through, so clear the input
+        // region explicitly to let pointer events reach the window below.
+        if config.general.click_through {
+            let empty = cairo::Region::create();
+            gdk_window.input_shape_combine_region(&empty, 0, 0);
+        } else {
+            unsafe {
+                gdk::ffi::gdk_window_input_shape_combine_region(
+                    gdk_window.to_glib_none().0,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                );
+            }
+        }
         gdk_window.set_pass_through(config.general.click_through);
     }
+}
+
+fn pointer_root_position() -> Option<(f64, f64)> {
+    let display = gdk::Display::default()?;
+    let seat = display.default_seat()?;
+    let pointer = seat.pointer()?;
+    let (_, x, y) = pointer.position_double();
+    Some((x, y))
 }
 
 fn reload(state: &mut UiState, area: &gtk::DrawingArea, window: &gtk::Window) {
