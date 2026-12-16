@@ -307,16 +307,25 @@ pub fn run(config: Config, config_path: PathBuf, commands: Receiver<Command>) ->
 
 fn show_window(window: &gtk::Window, state: &UiState) {
     window.show_all();
+    window.deiconify();
+    window.present();
     apply_window(window, &state.config);
     position_window(window, state);
 }
 
 fn toggle_window(window: &gtk::Window, state: &UiState) {
-    if window.is_visible() {
+    if window.is_visible() && !is_iconified(window) {
         window.hide();
     } else {
         show_window(window, state);
     }
+}
+
+fn is_iconified(window: &gtk::Window) -> bool {
+    window
+        .window()
+        .map(|gdk_window| gdk_window.state().contains(gdk::WindowState::ICONIFIED))
+        .unwrap_or(false)
 }
 
 fn apply_window(window: &gtk::Window, config: &Config) {
